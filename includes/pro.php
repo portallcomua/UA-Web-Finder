@@ -17,8 +17,51 @@ function cmsf_trial_days_left() {
     $end = cmsf_trial_started_at() + (30 * DAY_IN_SECONDS);
     return max(0, (int) ceil(($end - time()) / DAY_IN_SECONDS));
 }
+/**
+ * Check the central UA Pay Box whitelist for this installation.
+ * The central Pay Box lives on uaserver.pp.ua; only the public service slug
+ * and this site's normalized domain are sent. No license secrets are exposed.
+ */
+function cmsf_paybox_whitelist_active() {
+    $cached = get_transient('cmsf_paybox_whitelist_active');
+    if (false !== $cached) {
+        return (bool) $cached;
+    }
+
+    $home_host = wp_parse_url(home_url('/'), PHP_URL_HOST);
+    $domain = strtolower(preg_replace('/^www\\./i', '', (string) $home_host));
+    if (!$domain) {
+        set_transient('cmsf_paybox_whitelist_active', 0, 5 * MINUTE_IN_SECONDS);
+        return false;
+    }
+
+    $url = add_query_arg(
+        array(
+            'service' => 'cms-web-finder',
+            'domain'  => $domain,
+        ),
+        'https://uaserver.pp.ua/wp-json/upb/v1/license/status'
+    );
+    $response = wp_remote_get($url, array(
+        'timeout'     => 8,
+        'redirection' => 2,
+        'headers'     => array('Accept' => 'application/json'),
+    ));
+
+    if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
+        // A temporary central-server issue must not permanently cache a denial.
+        set_transient('cmsf_paybox_whitelist_active', 0, MINUTE_IN_SECONDS);
+        return false;
+    }
+
+    $data = json_decode(wp_remote_retrieve_body($response), true);
+    $active = is_array($data) && !empty($data['valid']);
+    set_transient('cmsf_paybox_whitelist_active', $active ? 1 : 0, 5 * MINUTE_IN_SECONDS);
+    return $active;
+}
+
 function cmsf_pro_is_active() {
-    return (bool) get_option('cmsf_pro_activated', false);
+    return (bool) get_option('cmsf_pro_activated', false) || cmsf_paybox_whitelist_active();
 }
 function cmsf_trial_is_active() {
     return cmsf_trial_days_left() > 0;
