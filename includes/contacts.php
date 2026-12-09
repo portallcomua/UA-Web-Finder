@@ -476,6 +476,77 @@ function cmsfc_create_list($domain, $name, $max_pages, $max_depth) {
     return (int)$wpdb->insert_id;
 }
 
+/**
+ * Create one email list for a batch of multiple websites.
+ * Each queued URL keeps its own root domain so crawling never crosses sites.
+ */
+function cmsfc_create_batch_list($domains, $name, $max_pages, $max_depth) {
+    global $wpdb;
+
+    $valid = array();
+    $invalid = array();
+    foreach ((array)$domains as $raw_domain) {
+        $domain = strtolower(trim((string)$raw_domain));
+        $domain = preg_replace('#^https?://#i', '', $domain);
+        $domain = preg_replace('#/.*$#', '', $domain);
+        $domain = cmsfc_normalize_host($domain);
+        if (!$domain || !preg_match('/^[a-z0-9.-]+\\.[a-z]{2,}$/i', $domain)) {
+            $invalid[] = sanitize_text_field((string)$raw_domain);
+            continue;
+        }
+        $valid[$domain] = $domain;
+    }
+
+    if (!$valid) {
+        return new WP_Error('bad_domains', 'Не знайдено жодного коректного домену.');
+    }
+
+    $name = sanitize_text_field($name);
+    if ($name === '') {
+        $name = 'Збір email — ' . count($valid) . ' сайтів';
+    }
+
+    $queue = array();
+    foreach ($valid as $domain) {
+        $queue[] = array(
+            'url' => 'https://' . $domain . '/',
+            'depth' => 0,
+            'root_domain' => $domain,
+        );
+    }
+
+    $now = current_time('mysql');
+    $per_site_pages = max(1, min(5000, (int)$max_pages));
+    $total_pages = min(2147483647, $per_site_pages * count($valid));
+
+    $wpdb->insert(
+        cmsfc_table('lists'),
+        array(
+            'name' => $name,
+            'domain' => 'Пакет: ' . count($valid) . ' сайтів',
+            'status' => 'queued',
+            'max_pages' => $total_pages,
+            'max_depth' => max(0, min(10, (int)$max_depth)),
+            'pages_done' => 0,
+            'emails_found' => 0,
+            'queue' => wp_json_encode($queue),
+            'visited' => wp_json_encode(array()),
+            'created_at' => $now,
+            'updated_at' => $now,
+        )
+    );
+
+    if (!$wpdb->insert_id) {
+        return new WP_Error('db_error', 'Не вдалося створити єдиний список контактів.');
+    }
+
+    return array(
+        'list_id' => (int)$wpdb->insert_id,
+        'domains_count' => count($valid),
+        'invalid' => $invalid,
+    );
+}
+
 /* ---------------------------------------------------------
  * 8. Один крок сканування
  * --------------------------------------------------------- */
@@ -523,6 +594,7 @@ function cmsfc_scan_step($list_id) {
         $item = array_shift($queue);
         $url = esc_url_raw($item['url'] ?? '');
         $depth = (int)($item['depth'] ?? 0);
+        $root_domain = !empty($item['root_domain']) ? cmsfc_normalize_host($item['root_domain']) : $list['domain'];
 
         if (!$url || isset($visited[$url])) {
             continue;
@@ -530,7 +602,7 @@ function cmsfc_scan_step($list_id) {
 
         $visited[$url] = 1;
 
-        $html = cmsfc_fetch_page($url, $list['domain']);
+        $html = cmsfc_fetch_page($url, $root_domain);
 
         if ($html === '') {
             continue;
@@ -559,11 +631,12 @@ function cmsfc_scan_step($list_id) {
 
         // Додаємо посилання на наступні сторінки, якщо не перевищено глибину.
         if ($depth < (int)$list['max_depth']) {
-            foreach (cmsfc_extract_links($html, $url, $list['domain']) as $link) {
+            foreach (cmsfc_extract_links($html, $url, $root_domain) as $link) {
                 if (!isset($visited[$link])) {
                     $queue[] = [
                         'url' => $link,
-                        'depth' => $depth + 1
+                        'depth' => $depth + 1,
+                        'root_domain' => $root_domain
                     ];
                 }
             }
@@ -585,7 +658,9 @@ function cmsfc_scan_step($list_id) {
         "SELECT email FROM " . cmsfc_table('contacts') . " WHERE list_id=%d ORDER BY email ASC",
         $list_id
     ));
-    cmsfc_sync_site_emails_to_finder($list['domain'], $all_emails);
+    if (strpos((string)$list['domain'], 'Пакет:') !== 0) {
+        cmsfc_sync_site_emails_to_finder($list['domain'], $all_emails);
+    }
 
     $done = empty($queue) || (int)$list['pages_done'] >= (int)$list['max_pages'];
 
@@ -663,17 +738,18 @@ add_action('wp_ajax_cmsfc_start_batch', function () {
     $name = sanitize_text_field(wp_unslash($_POST['name'] ?? ''));
     $max_pages = (int) ($_POST['max_pages'] ?? 100);
     $max_depth = (int) ($_POST['max_depth'] ?? 3);
-    $list_ids = array();
-    $invalid = array();
+    $result = cmsfc_create_batch_list(array_values($domains), $name, $max_pages, $max_depth);
 
-    foreach ($domains as $domain) {
-        $id = cmsfc_create_list($domain, $name !== '' ? $name . ' — ' . sanitize_text_field($domain) : '', $max_pages, $max_depth);
-        if (is_wp_error($id)) { $invalid[] = sanitize_text_field($domain); continue; }
-        $list_ids[] = (int) $id;
+    if (is_wp_error($result)) {
+        wp_send_json_error($result->get_error_message());
     }
 
-    if (!$list_ids) wp_send_json_error('Не вдалося створити списки. Перевірте домени.');
-    wp_send_json_success(array('list_ids'=>$list_ids,'created'=>count($list_ids),'invalid'=>$invalid));
+    wp_send_json_success(array(
+        'list_id' => $result['list_id'],
+        'created' => 1,
+        'domains_count' => $result['domains_count'],
+        'invalid' => $result['invalid'],
+    ));
 });
 
 add_action('wp_ajax_cmsfc_step', function () {
