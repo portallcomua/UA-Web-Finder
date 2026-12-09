@@ -1,6 +1,6 @@
 <?php
 /*
-Plugin Name: UA Web Finder 2.6.1
+Plugin Name: UA Web Finder 2.6.3
 Description: Пошук сайтів за CMS, збір контактів із публічних сторінок, списки, кампанії та керування відписками.
 Version: 2.6.3
 Requires at least: 5.8
