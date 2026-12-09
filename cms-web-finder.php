@@ -155,7 +155,7 @@ add_action('plugins_loaded', function () {
  * Publishes updates only when a GitHub Release exists for this repository.
  */
 function cmsf_github_release_info($force = false) {
-    $cached = get_transient('cmsf_github_release_v3');
+    $cached = get_transient('cmsf_github_release_v4');
     if (!$force && is_array($cached)) return $cached;
 
     $response = wp_remote_get('https://api.github.com/repos/portallcomua/UA-Web-Finder/releases/latest', [
