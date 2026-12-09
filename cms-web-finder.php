@@ -239,9 +239,9 @@ add_filter('plugins_api', function ($result, $action, $args) {
 add_action('admin_footer', function () {
     $page = sanitize_key(wp_unslash($_GET['page'] ?? ''));
     if (!in_array($page, array('cms-checker','cmsf-import','cmsf-lists','cmsf-templates','cmsf-settings','cmsf-pro','cmsf-contacts'), true)) return;
-    if (!class_exists('\\\\UAPM_Projects') || !class_exists('\\\\UAPM_Advertising')) return;
+    if (!class_exists('UAPM_Projects') || !class_exists('UAPM_Advertising')) return;
 
-    $projects = \\\\UAPM_Projects::get_all(array('search'=>'Web Finder','limit'=>20,'orderby'=>'name','order'=>'ASC'));
+    $projects = UAPM_Projects::get_all(array('search'=>'Web Finder','limit'=>20,'orderby'=>'name','order'=>'ASC'));
     $project = null;
     foreach ((array)$projects as $candidate) {
         if (!empty($candidate->slug) && (stripos((string)($candidate->name ?? ''), 'Web Finder') !== false || stripos((string)$candidate->slug, 'web-finder') !== false)) {
