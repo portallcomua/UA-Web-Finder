@@ -230,3 +230,29 @@ add_filter('plugins_api', function ($result, $action, $args) {
         'sections' => ['description' => 'Пошук українських сайтів, визначення CMS та збір контактів.'],
     ];
 }, 10, 3);
+
+
+/**
+ * Show UA Project Manager's configured project footer and active advertising banner.
+ * The standalone build remains fully usable when Project Manager is not installed.
+ */
+add_action('admin_footer', function () {
+    $page = sanitize_key(wp_unslash($_GET['page'] ?? ''));
+    if (!in_array($page, array('cms-checker','cmsf-import','cmsf-lists','cmsf-templates','cmsf-settings','cmsf-pro','cmsf-contacts'), true)) return;
+    if (!class_exists('\\\\UAPM_Projects') || !class_exists('\\\\UAPM_Advertising')) return;
+
+    $projects = \\\\UAPM_Projects::get_all(array('search'=>'Web Finder','limit'=>20,'orderby'=>'name','order'=>'ASC'));
+    $project = null;
+    foreach ((array)$projects as $candidate) {
+        if (!empty($candidate->slug) && (stripos((string)($candidate->name ?? ''), 'Web Finder') !== false || stripos((string)$candidate->slug, 'web-finder') !== false)) {
+            $project = $candidate;
+            break;
+        }
+    }
+    if (!$project) return;
+
+    $slug = sanitize_title($project->slug);
+    $html = do_shortcode('[uapm_project_display project="' . esc_attr($slug) . '"]' . '[uapm_ad project="' . esc_attr($slug) . '"]');
+    if (trim($html) === '') return;
+    echo '<div class="wrap" style="margin:18px 20px 24px 0;padding:14px 18px;background:#fff;border:1px solid #dcdcde;border-radius:6px">' . wp_kses_post($html) . '</div>';
+}, 99);
