@@ -38,10 +38,20 @@ jobs:
           path: ua-web-finder.zip
           if-no-files-found: error
           retention-days: 30
+      - name: Read plugin version
+        id: plugin-version
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^Version: //p' cms-web-finder.php | head -n 1)"
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.plugin-version.outputs.version }}
+          target_commitish: main
+          make_latest: true
           files: ua-web-finder.zip
           generate_release_notes: true
           fail_on_unmatched_files: true
