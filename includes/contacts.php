@@ -699,7 +699,16 @@ function cmsfc_ajax_guard() {
         wp_send_json_error('Недостатньо прав.');
     }
     $action = sanitize_key(wp_unslash($_REQUEST['action'] ?? ''));
-    if (function_exists('cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action)) {
+    $command = sanitize_key(wp_unslash($_POST['command'] ?? ''));
+    $blocked = function_exists('cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action);
+
+    // Pausing/stopping an existing scan must remain available without PRO,
+    // but resuming it starts new paid scanning work and must be license-gated.
+    if ($action === 'cmsfc_control' && $command === 'resume' && function_exists('cmsf_feature_access_allowed') && !cmsf_feature_access_allowed()) {
+        $blocked = true;
+    }
+
+    if ($blocked) {
         wp_send_json_error('Для цієї дії потрібна активна ліцензія UA Web Finder Pro через UA Pay Box.');
     }
 }
