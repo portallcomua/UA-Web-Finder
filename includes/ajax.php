@@ -5,7 +5,7 @@ function cmsf_ajax($action, $fn) {
     add_action('wp_ajax_cmsf_' . $action, function () use ($fn, $action) {
         check_ajax_referer('cmsf', 'nonce');
         if (!current_user_can('manage_options')) wp_send_json_error('Немає прав');
-        if (function_exists('cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action)) {
+        if (function_exists('cmsf_license_blocks_action') && cmsf_license_blocks_action($action)) {
             wp_send_json_error('Для цієї дії потрібна активна ліцензія UA Web Finder Pro через UA Pay Box.');
         }
         $fn();
