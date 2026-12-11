@@ -190,7 +190,7 @@ function cmsf_github_release_info($force = false) {
         'tested' => '6.8',
         'requires_php' => '7.4',
     ];
-    set_transient('cmsf_github_release_v3', $data, 6 * HOUR_IN_SECONDS);
+    set_transient('cmsf_github_release_v4', $data, 6 * HOUR_IN_SECONDS);
     return $data;
 }
 
@@ -214,6 +214,20 @@ add_filter('pre_set_site_transient_update_plugins', function ($transient) {
         'requires_php' => $release['requires_php'],
     ];
     return $transient;
+});
+
+/**
+ * Refresh the WordPress plugin update transient when the Plugins screen is opened.
+ * Throttled to avoid repeated GitHub API requests during admin navigation.
+ */
+add_action('load-plugins.php', function () {
+    if (!current_user_can('update_plugins')) return;
+    if (get_transient('cmsf_updater_admin_refresh')) return;
+    delete_site_transient('update_plugins');
+    set_transient('cmsf_updater_admin_refresh', 1, 15 * MINUTE_IN_SECONDS);
+    if (function_exists('wp_update_plugins')) {
+        wp_update_plugins();
+    }
 });
 
 add_filter('plugins_api', function ($result, $action, $args) {
