@@ -68,7 +68,7 @@ add_action('phpmailer_init', function ($phpmailer) {
 // This avoids a domain-specific admin_email overriding the mailbox authenticated on Hyperhost.
 add_filter('wp_mail_from', function ($from) {
     $s = cmsf_smtp_settings();
-    if (!empty($s['enabled']) && is_email($s['username'] ?? '')) {
+    if (!empty($s['enabled']) && !empty($s['password']) && is_email($s['username'] ?? '')) {
         return sanitize_email($s['username']);
     }
     if (stripos((string)$from, 'wordpress@') === 0) {
