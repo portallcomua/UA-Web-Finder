@@ -700,7 +700,7 @@ function cmsfc_ajax_guard() {
     }
     $action = sanitize_key(wp_unslash($_REQUEST['action'] ?? ''));
     if (function_exists('cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action)) {
-        wp_send_json_error('Пробний період завершився. Активуйте UA Web Finder Pro у розділі «Pro / Активація».');
+        wp_send_json_error('Для цієї дії потрібна активна ліцензія UA Web Finder Pro через UA Pay Box.');
     }
 }
 
