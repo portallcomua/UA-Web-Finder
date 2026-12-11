@@ -108,7 +108,7 @@ function cmsf_feature_access_allowed() {
 }
 
 /** Keep saved data readable; gate only paid resource-consuming actions. */
-function cmsf_trial_blocks_action($action) {
+function cmsf_license_blocks_action($action) {
     if (cmsf_feature_access_allowed()) {
         return false;
     }
