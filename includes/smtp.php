@@ -56,7 +56,7 @@ function cmsf_smtp_probe($candidate, $password) {
     if (!class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
         return ['ok'=>false,'error'=>'Бібліотека PHPMailer недоступна для перевірки SMTP.'];
     }
-    $mail = new PHPMailer\\PHPMailer\\PHPMailer(true);
+    $mail = new \\PHPMailer\\PHPMailer\\PHPMailer(true);
     $mail->isSMTP();
     $mail->Host = (string)$candidate['host'];
     $mail->Port = (int)$candidate['port'];
