@@ -700,7 +700,7 @@ function cmsfc_ajax_guard() {
     }
     $action = sanitize_key(wp_unslash($_REQUEST['action'] ?? ''));
     $command = sanitize_key(wp_unslash($_POST['command'] ?? ''));
-    $blocked = function_exists('cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action);
+    $blocked = function_exists('cmsf_license_blocks_action') && cmsf_license_blocks_action($action);
 
     // Pausing/stopping an existing scan must remain available without PRO,
     // but resuming it starts new paid scanning work and must be license-gated.
