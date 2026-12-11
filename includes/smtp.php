@@ -10,59 +10,92 @@ function cmsf_smtp_settings() {
     return wp_parse_args(is_array($saved) ? $saved : [], cmsf_smtp_defaults());
 }
 
-/** Known providers first; unknown providers fall back to the user's own mail domain. */
-function cmsf_smtp_profile_candidates($provider, $email, $legacy_host = '') {
-    $p = strtolower(trim((string)$provider));
-    $domain = strtolower(substr(strrchr((string)$email, '@') ?: '', 1));
+/**
+ * Discover outgoing SMTP settings from the email domain.
+ * Order: provider-hosted autoconfig, Mozilla ISPDB, MX-provider ISPDB,
+ * then conservative common-hostname guesses.
+ */
+function cmsf_smtp_parse_autoconfig($xml, $email) {
+    if (!function_exists('simplexml_load_string')) return [];
+    $doc = @simplexml_load_string($xml, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
+    if (!$doc || empty($doc->emailProvider->outgoingServer)) return [];
     $out = [];
-    $add = function($host, $port, $encryption) use (&$out) {
-        $host = strtolower(trim((string)$host));
-        if (!$host || preg_match('/[^a-z0-9.-]/', $host) || strpos($host, '..') !== false) return;
-        $out[$host.'|'.$port.'|'.$encryption] = ['host'=>$host,'port'=>(int)$port,'encryption'=>$encryption];
-    };
-    $profiles = [
-        'gmail'=>['smtp.gmail.com',465,'ssl','smtp.gmail.com',587,'tls'],
-        'google'=>['smtp.gmail.com',465,'ssl','smtp.gmail.com',587,'tls'],
-        'outlook'=>['smtp.office365.com',587,'tls','smtp-mail.outlook.com',587,'tls'],
-        'office 365'=>['smtp.office365.com',587,'tls','smtp.office365.com',465,'ssl'],
-        'microsoft 365'=>['smtp.office365.com',587,'tls','smtp.office365.com',465,'ssl'],
-        'hotmail'=>['smtp-mail.outlook.com',587,'tls','smtp-mail.outlook.com',465,'ssl'],
-        'live.com'=>['smtp-mail.outlook.com',587,'tls','smtp-mail.outlook.com',465,'ssl'],
-        'ukr.net'=>['smtp.ukr.net',465,'ssl','smtp.ukr.net',587,'tls'],
-        'yahoo'=>['smtp.mail.yahoo.com',465,'ssl','smtp.mail.yahoo.com',587,'tls'],
-        'icloud'=>['smtp.mail.me.com',587,'tls','smtp.mail.me.com',465,'ssl'],
-        'zoho'=>['smtp.zoho.com',465,'ssl','smtp.zoho.com',587,'tls'],
-    ];
-    foreach ($profiles as $needle=>$profile) {
-        if (strpos($p,$needle)!==false || strpos($domain,$needle)!==false) {
-            $add($profile[0],$profile[1],$profile[2]);
-            $add($profile[3],$profile[4],$profile[5]);
-            break;
+    foreach ($doc->emailProvider->outgoingServer as $server) {
+        if ((string)($server['type'] ?? '') !== 'smtp') continue;
+        $host = trim((string)$server->hostname);
+        $port = (int)$server->port;
+        $socket = strtoupper(trim((string)$server->socketType));
+        $user = trim((string)$server->username);
+        $user = str_replace(['%EMAILADDRESS%','%EMAILLOCALPART%','%EMAILDOMAIN%'], [
+            $email, strstr($email, '@', true), substr(strrchr($email, '@') ?: '', 1)
+        ], $user);
+        $encryption = in_array($socket, ['SSL','SSL/TLS'], true) ? 'ssl' : (in_array($socket, ['STARTTLS','TLS'], true) ? 'tls' : 'none');
+        if ($host && $port > 0) $out[] = ['host'=>$host,'port'=>$port,'encryption'=>$encryption,'username'=>$user ?: $email];
+    }
+    return $out;
+}
+
+function cmsf_smtp_fetch_autoconfig($url, $email) {
+    $url = add_query_arg('emailaddress', rawurlencode($email), $url);
+    $response = wp_safe_remote_get($url, ['timeout'=>8,'redirection'=>2,'limit_response_size'=>262144,'headers'=>['User-Agent'=>'UA-Web-Finder-Mail-Autoconfig/2.7.2']]);
+    if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) return [];
+    return cmsf_smtp_parse_autoconfig(wp_remote_retrieve_body($response), $email);
+}
+
+function cmsf_smtp_ispdb($domain, $email) {
+    $domain = strtolower(trim((string)$domain));
+    if (!$domain || !preg_match('/^[a-z0-9.-]+$/', $domain)) return [];
+    return cmsf_smtp_fetch_autoconfig('https://autoconfig.thunderbird.net/v1.1/'.rawurlencode($domain), $email);
+}
+
+function cmsf_smtp_discover_candidates($email, $legacy_host = '') {
+    $domain = strtolower(substr(strrchr($email, '@') ?: '', 1));
+    if (!$domain || !preg_match('/^[a-z0-9.-]+$/', $domain)) return [];
+    $out = [];
+    $add = function($items) use (&$out) {
+        foreach ((array)$items as $item) {
+            $host = strtolower(rtrim(trim((string)($item['host'] ?? '')), '.'));
+            $port = (int)($item['port'] ?? 0);
+            $enc = (string)($item['encryption'] ?? '');
+            if (!$host || !preg_match('/^[a-z0-9.-]+$/', $host) || strpos($host, '..') !== false || $port < 1 || $port > 65535 || !in_array($enc, ['ssl','tls','none'], true)) continue;
+            $item['host']=$host; $item['port']=$port; $item['encryption']=$enc;
+            $item['username']=sanitize_text_field((string)($item['username'] ?? $email)) ?: $email;
+            $out[$host.'|'.$port.'|'.$enc.'|'.$item['username']]=$item;
         }
-    }
-    // A full SMTP hostname may be entered as the provider name.
-    if (preg_match('/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i',$p)) {
-        $add($p,465,'ssl'); $add($p,587,'tls');
-    }
-    // Generic hosting mailboxes: common server names for the email domain.
-    if ($domain && strpos($domain,'.')!==false) {
-        $add('mail.'.$domain,465,'ssl'); $add('mail.'.$domain,587,'tls');
-        $add('smtp.'.$domain,465,'ssl'); $add('smtp.'.$domain,587,'tls');
-        if (function_exists('getmxrr')) {
-            $mx=[]; $weights=[];
-            if (@getmxrr($domain,$mx,$weights) && $mx) {
-                array_multisort($weights,SORT_ASC,$mx);
-                foreach (array_slice($mx,0,2) as $mxhost) {
-                    $mxhost=rtrim(strtolower((string)$mxhost),'.');
-                    if ($mxhost!==$domain && strpos($mxhost,'.')!==false) {
-                        $add($mxhost,465,'ssl'); $add($mxhost,587,'tls');
-                    }
-                }
+    };
+
+    // Provider's own official configuration endpoints.
+    $add(cmsf_smtp_fetch_autoconfig('https://autoconfig.'.$domain.'/mail/config-v1.1.xml', $email));
+    $add(cmsf_smtp_fetch_autoconfig('https://'.$domain.'/.well-known/autoconfig/mail/config-v1.1.xml', $email));
+
+    // Mozilla's public ISP database.
+    $add(cmsf_smtp_ispdb($domain, $email));
+
+    // MX identifies the actual mail infrastructure, which may differ from the website host.
+    $mx=[]; $weights=[];
+    if (function_exists('getmxrr') && @getmxrr($domain,$mx,$weights) && $mx) {
+        array_multisort($weights,SORT_ASC,$mx);
+        foreach (array_slice($mx,0,3) as $mxhost) {
+            $mxhost=rtrim(strtolower((string)$mxhost),'.');
+            $labels=explode('.',$mxhost);
+            if (count($labels)>=2) {
+                $base=implode('.',array_slice($labels,-2));
+                if ($base!==$domain) $add(cmsf_smtp_ispdb($base,$email));
             }
         }
     }
-    // Preserve a previously configured custom server as a fallback.
-    if ($legacy_host) { $add($legacy_host,465,'ssl'); $add($legacy_host,587,'tls'); }
+
+    // Last-resort guesses. MX hosts are not assumed to be SMTP unless verified by the test.
+    foreach (['mail.'.$domain,'smtp.'.$domain,'submission.'.$domain] as $host) {
+        $add([
+            ['host'=>$host,'port'=>465,'encryption'=>'ssl','username'=>$email],
+            ['host'=>$host,'port'=>587,'encryption'=>'tls','username'=>$email],
+        ]);
+    }
+    if ($legacy_host) $add([
+        ['host'=>$legacy_host,'port'=>465,'encryption'=>'ssl','username'=>$email],
+        ['host'=>$legacy_host,'port'=>587,'encryption'=>'tls','username'=>$email],
+    ]);
     return array_values($out);
 }
 
@@ -94,26 +127,25 @@ add_filter('wp_mail_from_name',function($name){
     return $name;
 },20);
 
-/** Detect settings, send a real test email, and save only a successful profile. */
+/** Detect SMTP from the email address, send a real test email, and save only a successful profile. */
 add_action('wp_ajax_cmsf_smtp_autoconnect',function(){
     if(!current_user_can('manage_options')) wp_send_json_error('Недостатньо прав.');
     check_ajax_referer('cmsf','nonce');
-    $provider=sanitize_text_field(wp_unslash($_POST['provider']??''));
     $email=sanitize_email(wp_unslash($_POST['email']??''));
     $password=(string)wp_unslash($_POST['password']??'');
     $test_to=sanitize_email(wp_unslash($_POST['test_to']??''));
-    if(!$provider) wp_send_json_error('Вкажіть назву провайдера пошти.');
-    if(!is_email($email)) wp_send_json_error('Вкажіть правильну електронну адресу.');
+    if(!is_email($email)) wp_send_json_error('Введіть правильну електронну адресу.');
     if(!$test_to) $test_to=$email;
     if(!is_email($test_to)) wp_send_json_error('Перевірте адресу для тестового листа.');
     $old=cmsf_smtp_settings();
     if($password==='' && strtolower((string)$old['username'])===strtolower($email)) $password=(string)$old['password'];
     if($password==='') wp_send_json_error('Введіть пароль поштової скриньки або пароль застосунку, якщо його вимагає сервіс.');
-    $candidates=cmsf_smtp_profile_candidates($provider,$email,!empty($old['host'])?$old['host']:'');
-    if(!$candidates) wp_send_json_error('Не вдалося визначити поштовий сервер. Перевірте назву провайдера.');
+
+    $candidates=cmsf_smtp_discover_candidates($email,!empty($old['host'])?$old['host']:'');
+    if(!$candidates) wp_send_json_error('Не вдалося автоматично знайти налаштування пошти для цього домену.');
     $last_error='';
     foreach($candidates as $candidate){
-        $trial=['enabled'=>1,'provider'=>$provider,'host'=>$candidate['host'],'port'=>$candidate['port'],'encryption'=>$candidate['encryption'],'username'=>$email,'password'=>$password];
+        $trial=['enabled'=>1,'provider'=>'Автоматично визначено','host'=>$candidate['host'],'port'=>$candidate['port'],'encryption'=>$candidate['encryption'],'username'=>$candidate['username']??$email,'password'=>$password];
         update_option('cmsf_smtp_settings',$trial,false);
         $GLOBALS['cmsf_smtp_autoconnect_error']='';
         $capture=function($error){if(is_wp_error($error))$GLOBALS['cmsf_smtp_autoconnect_error']=$error->get_error_message();};
@@ -122,12 +154,12 @@ add_action('wp_ajax_cmsf_smtp_autoconnect',function(){
         remove_action('wp_mail_failed',$capture);
         if($sent){
             update_option('cmsf_smtp_settings',$trial,false);
-            wp_send_json_success(['message'=>'Пошту підключено. Тестовий лист передано для '.$test_to.'. Перевірте вхідні та папку «Спам».','provider'=>$provider,'email'=>$email,'host'=>$candidate['host'],'port'=>$candidate['port'],'encryption'=>strtoupper($candidate['encryption'])]);
+            wp_send_json_success(['message'=>'Параметри знайдено. Тестовий лист передано на '.$test_to.'. Перевірте вхідні та папку «Спам».','email'=>$email,'host'=>$candidate['host'],'port'=>$candidate['port'],'encryption'=>strtoupper($candidate['encryption'])]);
         }
         $last_error=(string)$GLOBALS['cmsf_smtp_autoconnect_error'];
     }
     update_option('cmsf_smtp_settings',$old,false);
-    $message='Не вдалося автоматично підключити пошту. Перевірте назву провайдера, адресу та пароль.';
+    $message='Не вдалося підключити пошту автоматично. Перевірте адресу та пароль. Деякі поштові сервіси потребують пароля застосунку або окремого дозволу на SMTP.';
     if($last_error!=='') $message.=' Деталі: '.wp_strip_all_tags($last_error);
     wp_send_json_error($message);
 });
@@ -174,9 +206,8 @@ add_action('admin_footer',function(){
         const box=document.createElement('section');box.id='cmsf-smtp-box';
         box.innerHTML = `
             <h2>Підключення пошти для розсилок</h2>
-            <p>Вкажіть провайдера, адресу та пароль поштової скриньки. UA Web Finder сам підбере параметри сервера, перевірить підключення і надішле тестовий лист. Технічні параметри змінювати не потрібно.</p>
+            <p>Введіть адресу та пароль поштової скриньки. UA Web Finder сам знайде поштовий сервіс і підбере параметри. Технічні налаштування змінювати не потрібно.</p>
             <div class="cmsf-smtp-grid">
-                <label>Провайдер пошти<input type="text" id="cmsf-smtp-provider" value="<?php echo esc_attr($s['provider']); ?>" placeholder="Назва хостингу або поштового сервісу"></label>
                 <label>Ваша електронна адреса<input type="email" id="cmsf-smtp-email" value="<?php echo esc_attr($s['username']); ?>" placeholder="name@example.com" autocomplete="username"></label>
                 <label>Пароль поштової скриньки<input type="password" id="cmsf-smtp-password" autocomplete="new-password" placeholder="<?php echo $connected ? 'Пароль збережено — залиште порожнім' : 'Введіть пароль або пароль застосунку'; ?>"></label>
                 <label>Куди надіслати тестовий лист<input type="email" id="cmsf-smtp-test-to" value="<?php echo esc_attr($s['username'] ?: get_option('admin_email')); ?>" placeholder="Email для перевірки"></label>
@@ -184,7 +215,6 @@ add_action('admin_footer',function(){
             <p style="margin-top:16px"><button type="button" class="button button-primary" id="cmsf-smtp-connect">Перевірити та підключити</button><span id="cmsf-smtp-message" role="status"></span></p>
             <div id="cmsf-smtp-details" <?php echo $connected ? '' : 'hidden'; ?>>
                 <strong>Параметри підключення</strong>
-                <div>Провайдер: <span id="cmsf-smtp-detail-provider"><?php echo esc_html($s['provider']); ?></span></div>
                 <div>Поштова адреса: <span id="cmsf-smtp-detail-email"><?php echo esc_html($s['username']); ?></span></div>
                 <div>Сервер: <code id="cmsf-smtp-detail-host"><?php echo esc_html($s['host']); ?></code></div>
                 <div>Порт: <code id="cmsf-smtp-detail-port"><?php echo (int)$s['port']; ?></code></div>
@@ -196,7 +226,7 @@ add_action('admin_footer',function(){
         const button=document.getElementById('cmsf-smtp-connect');const message=document.getElementById('cmsf-smtp-message');
         button.addEventListener('click',async function(){
             button.disabled=true;message.style.color='#555';message.textContent='Визначаємо параметри та перевіряємо пошту...';
-            const body=new URLSearchParams({action:'cmsf_smtp_autoconnect',nonce:nonce,provider:document.getElementById('cmsf-smtp-provider').value,email:document.getElementById('cmsf-smtp-email').value,password:document.getElementById('cmsf-smtp-password').value,test_to:document.getElementById('cmsf-smtp-test-to').value});
+            const body=new URLSearchParams({action:'cmsf_smtp_autoconnect',nonce:nonce,email:document.getElementById('cmsf-smtp-email').value,password:document.getElementById('cmsf-smtp-password').value,test_to:document.getElementById('cmsf-smtp-test-to').value});
             try{
                 const response=await fetch(ajaxUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
                 const result=await response.json();
@@ -205,7 +235,7 @@ add_action('admin_footer',function(){
                 document.getElementById('cmsf-smtp-password').value='';
                 document.getElementById('cmsf-smtp-password').placeholder='Пароль збережено — залиште порожнім';
                 document.getElementById('cmsf-smtp-details').hidden=false;
-                document.getElementById('cmsf-smtp-detail-provider').textContent=data.provider;
+                
                 document.getElementById('cmsf-smtp-detail-email').textContent=data.email;
                 document.getElementById('cmsf-smtp-detail-host').textContent=data.host;
                 document.getElementById('cmsf-smtp-detail-port').textContent=data.port;
