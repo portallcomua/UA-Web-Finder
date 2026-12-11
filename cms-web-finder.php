@@ -1,8 +1,8 @@
 <?php
 /*
-Plugin Name: UA Web Finder 2.7.2
+Plugin Name: UA Web Finder 2.7.3
 Description: Пошук сайтів за CMS, збір контактів із публічних сторінок, списки, кампанії та керування відписками.
-Version: 2.7.2
+Version: 2.7.3
 Requires at least: 5.8
 Requires PHP: 7.4
 Author: UAServer
@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Версія плагіна та шляхи до його файлів.
-define('CMSF_VERSION', '2.7.2');
+define('CMSF_VERSION', '2.7.3');
 define('CMSF_DIR', plugin_dir_path(__FILE__));
 define('CMSF_URL', plugin_dir_url(__FILE__));
 
