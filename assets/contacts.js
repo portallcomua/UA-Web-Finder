@@ -530,9 +530,9 @@
                 try {
                     const data = await request('cmsfc_google_import', { url: url });
                     const textarea = $('cmsfc-domain');
-                    const existing = textarea.value.split(/[\\s,;]+/).filter(Boolean);
+                    const existing = textarea.value.split(/[\s,;]+/).filter(Boolean);
                     const merged = Array.from(new Set(existing.concat(data.domains || [])));
-                    textarea.value = merged.join('\\n');
+                    textarea.value = merged.join('\n');
                     message('cmsfc-google-status', 'Додано сайтів: ' + Number(data.count || 0) + '. Усього у списку: ' + merged.length + '. Перевірте список і натисніть «Почати збір».');
                 } catch (error) {
                     showError('cmsfc-google-status', error);
