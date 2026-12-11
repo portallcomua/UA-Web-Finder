@@ -56,7 +56,7 @@ function cmsf_smtp_probe($candidate, $password) {
     if (!class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
         return ['ok'=>false,'error'=>'Бібліотека PHPMailer недоступна для перевірки SMTP.'];
     }
-    $mail = new \\PHPMailer\\PHPMailer\\PHPMailer(true);
+    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
     $mail->isSMTP();
     $mail->Host = (string)$candidate['host'];
     $mail->Port = (int)$candidate['port'];
@@ -72,7 +72,7 @@ function cmsf_smtp_probe($candidate, $password) {
         $ok = $mail->smtpConnect();
         $mail->smtpClose();
         return $ok ? ['ok'=>true,'error'=>''] : ['ok'=>false,'error'=>'SMTP-сервер відхилив підключення або авторизацію.'];
-    } catch (\\Throwable $e) {
+    } catch (\Throwable $e) {
         $mail->smtpClose();
         return ['ok'=>false,'error'=>sanitize_text_field($e->getMessage())];
     }
