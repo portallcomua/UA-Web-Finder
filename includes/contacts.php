@@ -708,6 +708,95 @@ function cmsfc_ajax_guard() {
  * 10. AJAX: запуск і керування скануванням
  * --------------------------------------------------------- */
 
+/**
+ * Import public organic result URLs from a user-supplied Google Search URL.
+ * Google may block server-side requests; never treat a CAPTCHA page as results.
+ */
+function cmsfc_google_result_domains($search_url) {
+    $parts = wp_parse_url(trim((string)$search_url));
+    if (!$parts || empty($parts['host']) || empty($parts['path'])) {
+        return new WP_Error('bad_google_url', 'Вставте повне посилання на результати Google.');
+    }
+    $host = strtolower($parts['host']);
+    if (!in_array($host, ['google.com', 'www.google.com', 'google.co.uk', 'www.google.co.uk'], true) || strpos($parts['path'], '/search') !== 0) {
+        return new WP_Error('bad_google_url', 'Підтримується посилання саме на сторінку пошуку Google.');
+    }
+    $query = [];
+    parse_str((string)($parts['query'] ?? ''), $query);
+    if (empty($query['q'])) {
+        return new WP_Error('bad_google_url', 'У посиланні Google не знайдено пошуковий запит q=.');
+    }
+
+    $response = wp_safe_remote_get(esc_url_raw($search_url), [
+        'timeout' => 18,
+        'redirection' => 3,
+        'limit_response_size' => 2000000,
+        'headers' => [
+            'User-Agent' => 'Mozilla/5.0 (compatible; UAWebFinder/2.6; +'. home_url('/') .')',
+            'Accept' => 'text/html,application/xhtml+xml',
+            'Accept-Language' => 'uk-UA,uk;q=0.9,en;q=0.7',
+        ],
+    ]);
+    if (is_wp_error($response)) {
+        return new WP_Error('google_fetch', 'Не вдалося завантажити Google: ' . $response->get_error_message());
+    }
+    $code = (int)wp_remote_retrieve_response_code($response);
+    $html = (string)wp_remote_retrieve_body($response);
+    if ($code < 200 || $code >= 300 || preg_match('/unusual traffic|captcha|before you continue to google|sorry\/.*automated queries|our systems have detected/i', substr($html, 0, 100000))) {
+        return new WP_Error('google_blocked', 'Google обмежив автоматичне отримання результатів (HTTP ' . $code . ' або CAPTCHA). Скопіюйте домени вручну чи спробуйте пізніше.');
+    }
+
+    $hrefs = [];
+    if (class_exists('DOMDocument')) {
+        $previous = libxml_use_internal_errors(true);
+        $dom = new DOMDocument();
+        if ($dom->loadHTML('<?xml encoding="UTF-8">' . $html)) {
+            foreach ($dom->getElementsByTagName('a') as $a) {
+                $href = html_entity_decode(trim($a->getAttribute('href')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                if ($href === '') continue;
+                if (strpos($href, '//') === 0) $href = 'https:' . $href;
+                if (strpos($href, '/') === 0) $href = 'https://www.google.com' . $href;
+                $u = wp_parse_url($href);
+                if (empty($u['host'])) continue;
+                $link_host = strtolower($u['host']);
+                if (strpos($link_host, 'google.') !== false && !empty($u['query'])) {
+                    $link_query = [];
+                    parse_str($u['query'], $link_query);
+                    $target = $link_query['q'] ?? ($link_query['url'] ?? '');
+                    if ($target && preg_match('#^https?://#i', $target)) $href = $target;
+                }
+                $hrefs[] = $href;
+            }
+        }
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+    } else {
+        if (preg_match_all('/<a\\b[^>]*href=["\\\']([^"\\\']+)["\\\']/i', $html, $matches)) $hrefs = $matches[1];
+    }
+
+    $domains = [];
+    foreach ($hrefs as $href) {
+        $href = html_entity_decode((string)$href, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $u = wp_parse_url($href);
+        if (empty($u['host']) || empty($u['scheme']) || !in_array(strtolower($u['scheme']), ['http', 'https'], true)) continue;
+        $candidate = cmsfc_normalize_host($u['host']);
+        if (!$candidate || strpos($candidate, '.') === false) continue;
+        if (function_exists('cmsf_blocked_host') && cmsf_blocked_host($candidate)) continue;
+        if (preg_match('/(^|\\.)(google|gstatic|googleusercontent|googleapis|youtube|facebook|instagram|wikipedia|bing|duckduckgo)\\./i', $candidate)) continue;
+        $domains[$candidate] = $candidate;
+    }
+    return array_slice(array_values($domains), 0, 50);
+}
+
+add_action('wp_ajax_cmsfc_google_import', function () {
+    cmsfc_ajax_guard();
+    $url = esc_url_raw(wp_unslash($_POST['url'] ?? ''));
+    $domains = cmsfc_google_result_domains($url);
+    if (is_wp_error($domains)) wp_send_json_error($domains->get_error_message());
+    if (!$domains) wp_send_json_error('У завантаженій сторінці не знайдено зовнішніх сайтів. Можливо, Google змінив розмітку або заблокував запит.');
+    wp_send_json_success(['domains' => $domains, 'count' => count($domains)]);
+});
+
 add_action('wp_ajax_cmsfc_start', function () {
     cmsfc_ajax_guard();
 
@@ -1217,13 +1306,25 @@ add_action('wp_ajax_cmsfc_campaign_step', function () {
 
         $headers = cmsf_mail_headers(!empty($template['is_html']));
 
+        // Preserve the real WordPress/PHPMailer error in the recipient history.
+        $GLOBALS['cmsfc_last_mail_error'] = '';
+        $cmsfc_error_callback = function ($error) {
+            if (is_wp_error($error)) {
+                $GLOBALS['cmsfc_last_mail_error'] = $error->get_error_message();
+            }
+        };
+        add_action('wp_mail_failed', $cmsfc_error_callback);
         $ok = wp_mail($email, $subject, $body, $headers);
+        remove_action('wp_mail_failed', $cmsfc_error_callback);
+
+        $mail_error = $ok ? '' : (string)($GLOBALS['cmsfc_last_mail_error'] ?: 'wp_mail повернув false. Перевірте SMTP та журнал пошти.');
+        $mail_error = function_exists('mb_substr') ? mb_substr($mail_error, 0, 250) : substr($mail_error, 0, 250);
 
         $wpdb->update(
             cmsfc_table('recipients'),
             [
                 'status' => $ok ? 'sent' : 'failed',
-                'error' => $ok ? '' : 'Помилка wp_mail',
+                'error' => $mail_error,
                 'sent_at' => current_time('mysql')
             ],
             ['id' => (int)$recipient['id']]
@@ -1335,10 +1436,17 @@ function cmsfc_admin_page() {
 
             <div class="cmsfc-grid">
 
-                <label>
+                <label class="cmsfc-wide">
+                    Посилання на результати Google
+                    <input type="url" id="cmsfc-google-url" placeholder="https://www.google.com/search?q=крамниці">
+                    <button type="button" class="button" id="cmsfc-google-import">Зібрати сайти з Google</button>
+                    <small>Вставте адресу сторінки результатів Google. Плагін спробує витягнути зовнішні сайти та додати їх до списку нижче. Якщо Google показує CAPTCHA або блокує сервер, скористайтеся звичайним списком доменів.</small>
+                    <span id="cmsfc-google-status" aria-live="polite"></span>
+                </label>
+                <label class="cmsfc-wide">
                     Домени сайтів (по одному в рядок, через кому або крапку з комою)
                     <textarea id="cmsfc-domain" rows="6" placeholder="example.com.ua&#10;https://site2.com&#10;site3.ua"></textarea>
-                    <small>До 50 доменів за один запуск. Для кожного сайту буде створено окремий список; сканування виконується послідовно.</small>
+                    <small>До 50 доменів за один запуск. Дублікати буде прибрано автоматично.</small>
                 </label>
 
                 <label>
