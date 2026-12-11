@@ -37,7 +37,7 @@ function cmsf_smtp_parse_autoconfig($xml, $email) {
 
 function cmsf_smtp_fetch_autoconfig($url, $email) {
     $url = add_query_arg('emailaddress', rawurlencode($email), $url);
-    $response = wp_safe_remote_get($url, ['timeout'=>8,'redirection'=>2,'limit_response_size'=>262144,'headers'=>['User-Agent'=>'UA-Web-Finder-Mail-Autoconfig/' . CMSF_VERSION . '']]);
+    $response = wp_safe_remote_get($url, ['timeout'=>8,'redirection'=>2,'limit_response_size'=>262144,'headers'=>['User-Agent'=>'UA-Web-Finder-Mail-Autoconfig/' . CMSF_VERSION]]);
     if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) return [];
     return cmsf_smtp_parse_autoconfig(wp_remote_retrieve_body($response), $email);
 }
