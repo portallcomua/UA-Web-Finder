@@ -221,6 +221,9 @@ add_action('load-plugins.php', function () {
     if (!current_user_can('update_plugins')) return;
     if (get_transient('cmsf_updater_admin_refresh')) return;
     delete_site_transient('update_plugins');
+    // Also clear the release metadata cache; otherwise a newly published
+    // GitHub Release can remain invisible for up to six hours.
+    delete_transient('cmsf_github_release_v4');
     set_transient('cmsf_updater_admin_refresh', 1, 15 * MINUTE_IN_SECONDS);
     if (function_exists('wp_update_plugins')) {
         wp_update_plugins();
