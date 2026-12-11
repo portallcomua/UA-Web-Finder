@@ -1,8 +1,8 @@
 <?php
 /*
-Plugin Name: UA Web Finder 2.7.4
+Plugin Name: UA Web Finder 2.7.5
 Description: Пошук сайтів за CMS, збір контактів із публічних сторінок, списки, кампанії та керування відписками.
-Version: 2.7.4
+Version: 2.7.5
 Requires at least: 5.8
 Requires PHP: 7.4
 Author: UAServer
@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Версія плагіна та шляхи до його файлів.
-define('CMSF_VERSION', '2.7.4');
+define('CMSF_VERSION', '2.7.5');
 define('CMSF_DIR', plugin_dir_path(__FILE__));
 define('CMSF_URL', plugin_dir_url(__FILE__));
 
@@ -133,9 +133,6 @@ register_activation_hook(__FILE__, function () {
 
 add_action('plugins_loaded', function () {
 
-    // Start the 30-day evaluation on first load after installing/updating to this build.
-    cmsf_trial_started_at();
-
     // Оновлюємо основну базу, якщо змінилася версія плагіна.
     if (get_option('cmsf_db_version') !== CMSF_VERSION) {
 
@@ -252,7 +249,7 @@ add_filter('plugins_api', function ($result, $action, $args) {
  */
 add_action('admin_footer', function () {
     $page = sanitize_key(wp_unslash($_GET['page'] ?? ''));
-    if (!in_array($page, array('cms-checker','cmsf-import','cmsf-lists','cmsf-templates','cmsf-settings','cmsf-pro','cmsf-contacts'), true)) return;
+    if (!in_array($page, array('cms-checker','cmsf-import','cmsf-lists','cmsf-templates','cmsf-settings','cmsf-contacts'), true)) return;
     if (!class_exists('UAPM_Projects') || !class_exists('UAPM_Advertising')) return;
 
     $projects = UAPM_Projects::get_all(array('search'=>'Web Finder','limit'=>20,'orderby'=>'name','order'=>'ASC'));
