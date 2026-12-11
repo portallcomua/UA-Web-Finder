@@ -718,7 +718,7 @@ function cmsfc_google_result_domains($search_url) {
         return new WP_Error('bad_google_url', 'Вставте повне посилання на результати Google.');
     }
     $host = strtolower($parts['host']);
-    if (!in_array($host, ['google.com', 'www.google.com', 'google.co.uk', 'www.google.co.uk'], true) || strpos($parts['path'], '/search') !== 0) {
+    if (!in_array($host, ['google.com', 'www.google.com', 'google.com.ua', 'www.google.com.ua', 'google.co.uk', 'www.google.co.uk'], true) || strpos($parts['path'], '/search') !== 0) {
         return new WP_Error('bad_google_url', 'Підтримується посилання саме на сторінку пошуку Google.');
     }
     $query = [];
