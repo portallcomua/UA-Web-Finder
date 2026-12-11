@@ -34,7 +34,7 @@ jobs:
       - name: Upload installable ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ua-web-finder-2.7.2
+          name: ua-web-finder-package
           path: ua-web-finder.zip
           if-no-files-found: error
           retention-days: 30
