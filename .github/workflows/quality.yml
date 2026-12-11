@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           grep -Fq "'service' => 'ua-web-finder'" includes/pro.php
-          grep -Fq "'domain'  => \$domain" includes/pro.php
+          grep -Fq "'domain' => \$domain" includes/pro.php
           grep -Fq "function cmsf_license_blocks_action" includes/pro.php
           if grep -R -nE 'cmsf_trial_started_at|cmsf_freemius_(checkout_url|secret_key|plan_id)' --include='*.php' .; then
             echo "Legacy trial/Freemius activation code must not ship."
