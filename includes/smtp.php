@@ -54,6 +54,13 @@ function cmsf_smtp_ispdb($domain, $email) {
  */
 function cmsf_smtp_probe($candidate, $password) {
     if (!class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
+        $phpmailer_dir = ABSPATH . WPINC . '/PHPMailer/';
+        foreach (['Exception.php','PHPMailer.php','SMTP.php'] as $phpmailer_file) {
+            $full_path = $phpmailer_dir . $phpmailer_file;
+            if (is_readable($full_path)) require_once $full_path;
+        }
+    }
+    if (!class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
         return ['ok'=>false,'error'=>'Бібліотека PHPMailer недоступна для перевірки SMTP.'];
     }
     $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
@@ -109,8 +116,10 @@ function cmsf_smtp_discover_candidates($email, $legacy_host = '') {
             $mxhost=rtrim(strtolower((string)$mxhost),'.');
             $labels=explode('.',$mxhost);
             if (count($labels)>=2) {
+                // Try the exact MX hostname first; last-two-label extraction is not public-suffix aware.
+                $add(cmsf_smtp_ispdb($mxhost,$email));
                 $base=implode('.',array_slice($labels,-2));
-                if ($base!==$domain) $add(cmsf_smtp_ispdb($base,$email));
+                if ($base!==$domain && $base!==$mxhost) $add(cmsf_smtp_ispdb($base,$email));
             }
         }
     }
