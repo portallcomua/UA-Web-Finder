@@ -64,6 +64,27 @@ add_action('phpmailer_init', function ($phpmailer) {
     $phpmailer->Sender = sanitize_email($s['username']);
 }, 9999);
 
+// Keep WordPress-generated From headers aligned with the authenticated SMTP mailbox.
+// This avoids a domain-specific admin_email overriding the mailbox authenticated on Hyperhost.
+add_filter('wp_mail_from', function ($from) {
+    $s = cmsf_smtp_settings();
+    if (!empty($s['enabled']) && is_email($s['username'] ?? '')) {
+        return sanitize_email($s['username']);
+    }
+    if (stripos((string)$from, 'wordpress@') === 0) {
+        return sanitize_email(get_option('admin_email')) ?: $from;
+    }
+    return $from;
+}, 20);
+
+add_filter('wp_mail_from_name', function ($name) {
+    if (function_exists('cmsf_settings')) {
+        $wf = cmsf_settings();
+        if (!empty($wf['from_name'])) return (string)$wf['from_name'];
+    }
+    return $name;
+}, 20);
+
 /**
  * Save SMTP settings.
  */
