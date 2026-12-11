@@ -48,6 +48,36 @@ function cmsf_smtp_ispdb($domain, $email) {
     return cmsf_smtp_fetch_autoconfig('https://autoconfig.thunderbird.net/v1.1/'.rawurlencode($domain), $email);
 }
 
+/**
+ * Test SMTP connectivity and authentication without sending an email.
+ * A real test message is sent only once, after a candidate passes this probe.
+ */
+function cmsf_smtp_probe($candidate, $password) {
+    if (!class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
+        return ['ok'=>false,'error'=>'Бібліотека PHPMailer недоступна для перевірки SMTP.'];
+    }
+    $mail = new PHPMailer\\PHPMailer\\PHPMailer(true);
+    $mail->isSMTP();
+    $mail->Host = (string)$candidate['host'];
+    $mail->Port = (int)$candidate['port'];
+    $mail->SMTPAuth = true;
+    $mail->Username = (string)($candidate['username'] ?? '');
+    $mail->Password = (string)$password;
+    $mail->SMTPSecure = $candidate['encryption'] === 'none' ? '' : (string)$candidate['encryption'];
+    $mail->SMTPAutoTLS = ($candidate['encryption'] === 'tls');
+    $mail->SMTPDebug = 0;
+    $mail->Timeout = 8;
+    $mail->SMTPKeepAlive = false;
+    try {
+        $ok = $mail->smtpConnect();
+        $mail->smtpClose();
+        return $ok ? ['ok'=>true,'error'=>''] : ['ok'=>false,'error'=>'SMTP-сервер відхилив підключення або авторизацію.'];
+    } catch (\\Throwable $e) {
+        $mail->smtpClose();
+        return ['ok'=>false,'error'=>sanitize_text_field($e->getMessage())];
+    }
+}
+
 function cmsf_smtp_discover_candidates($email, $legacy_host = '') {
     $domain = strtolower(substr(strrchr($email, '@') ?: '', 1));
     if (!$domain || !preg_match('/^[a-z0-9.-]+$/', $domain)) return [];
@@ -143,24 +173,39 @@ add_action('wp_ajax_cmsf_smtp_autoconnect',function(){
 
     $candidates=cmsf_smtp_discover_candidates($email,!empty($old['host'])?$old['host']:'');
     if(!$candidates) wp_send_json_error('Не вдалося автоматично знайти налаштування пошти для цього домену.');
-    $last_error='';
+    $diagnostics=[];
+    $connected_candidate=null;
     foreach($candidates as $candidate){
-        $trial=['enabled'=>1,'provider'=>'Автоматично визначено','host'=>$candidate['host'],'port'=>$candidate['port'],'encryption'=>$candidate['encryption'],'username'=>$candidate['username']??$email,'password'=>$password];
+        $probe=cmsf_smtp_probe($candidate,$password);
+        if(!empty($probe['ok'])){
+            $connected_candidate=$candidate;
+            break;
+        }
+        $security=strtoupper($candidate['encryption']);
+        $diagnostics[]=$candidate['host'].':'.$candidate['port'].' ('.$security.') — '.($probe['error']?:'підключення не вдалося');
+    }
+
+    if($connected_candidate){
+        $trial=['enabled'=>1,'provider'=>'Автоматично визначено','host'=>$connected_candidate['host'],'port'=>$connected_candidate['port'],'encryption'=>$connected_candidate['encryption'],'username'=>$connected_candidate['username']??$email,'password'=>$password];
         update_option('cmsf_smtp_settings',$trial,false);
         $GLOBALS['cmsf_smtp_autoconnect_error']='';
         $capture=function($error){if(is_wp_error($error))$GLOBALS['cmsf_smtp_autoconnect_error']=$error->get_error_message();};
         add_action('wp_mail_failed',$capture);
-        $sent=wp_mail($test_to,'UA Web Finder — перевірка пошти',"Це тестовий лист UA Web Finder.\n\nПоштове підключення перевірено.\n\n".home_url(),['Content-Type: text/plain; charset=UTF-8']);
+        $sent=wp_mail($test_to,'UA Web Finder — перевірка пошти',"Це тестовий лист UA Web Finder.\\n\\nПоштове підключення перевірено.\\n\\n".home_url(),['Content-Type: text/plain; charset=UTF-8']);
         remove_action('wp_mail_failed',$capture);
         if($sent){
             update_option('cmsf_smtp_settings',$trial,false);
-            wp_send_json_success(['message'=>'Параметри знайдено. Тестовий лист передано на '.$test_to.'. Перевірте вхідні та папку «Спам».','email'=>$email,'host'=>$candidate['host'],'port'=>$candidate['port'],'encryption'=>strtoupper($candidate['encryption'])]);
+            wp_send_json_success(['message'=>'SMTP підключено. Один тестовий лист передано на '.$test_to.'. Перевірте вхідні та папку «Спам».','email'=>$email,'host'=>$connected_candidate['host'],'port'=>$connected_candidate['port'],'encryption'=>strtoupper($connected_candidate['encryption'])]);
         }
-        $last_error=(string)$GLOBALS['cmsf_smtp_autoconnect_error'];
+        update_option('cmsf_smtp_settings',$old,false);
+        $send_error=(string)$GLOBALS['cmsf_smtp_autoconnect_error'];
+        wp_send_json_error('SMTP-сервер прийняв підключення, але не вдалося надіслати тестовий лист.'.($send_error!==''?' Деталі: '.wp_strip_all_tags($send_error):' Перевірте адресу отримувача та права відправлення.'));
     }
+
     update_option('cmsf_smtp_settings',$old,false);
-    $message='Не вдалося підключити пошту автоматично. Перевірте адресу та пароль. Деякі поштові сервіси потребують пароля застосунку або окремого дозволу на SMTP.';
-    if($last_error!=='') $message.=' Деталі: '.wp_strip_all_tags($last_error);
+    $message='Не вдалося підключитися до жодного знайденого SMTP-сервера. Це помилка мережевого підключення або параметрів сервера; пароль не обов’язково неправильний.';
+    if($diagnostics) $message.=' Перевірені варіанти: '.implode('; ',array_slice($diagnostics,0,8));
+    if(count($diagnostics)>8) $message.='; та ще '.(count($diagnostics)-8).' варіант(и).';
     wp_send_json_error($message);
 });
 
