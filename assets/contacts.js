@@ -516,6 +516,32 @@
          * 5. Запуск сканування
          * -------------------------------------------------- */
 
+        // Import public Google organic results into the domain list before crawling.
+        const googleImportButton = $('cmsfc-google-import');
+        if (googleImportButton) {
+            googleImportButton.addEventListener('click', async function () {
+                const url = $('cmsfc-google-url').value.trim();
+                if (!url) {
+                    message('cmsfc-google-status', 'Вставте посилання на пошук Google.');
+                    return;
+                }
+                googleImportButton.disabled = true;
+                message('cmsfc-google-status', 'Завантаження результатів Google...');
+                try {
+                    const data = await request('cmsfc_google_import', { url: url });
+                    const textarea = $('cmsfc-domain');
+                    const existing = textarea.value.split(/[\\s,;]+/).filter(Boolean);
+                    const merged = Array.from(new Set(existing.concat(data.domains || [])));
+                    textarea.value = merged.join('\\n');
+                    message('cmsfc-google-status', 'Додано сайтів: ' + Number(data.count || 0) + '. Усього у списку: ' + merged.length + '. Перевірте список і натисніть «Почати збір».');
+                } catch (error) {
+                    showError('cmsfc-google-status', error);
+                } finally {
+                    googleImportButton.disabled = false;
+                }
+            });
+        }
+
         $('cmsfc-start').addEventListener(
             'click',
             async function () {
