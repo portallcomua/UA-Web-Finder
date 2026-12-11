@@ -11,15 +11,36 @@ on:
 jobs:
   syntax:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["7.4", "8.2", "8.4"]
     steps:
       - name: Check out source
         uses: actions/checkout@v4
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: "8.2"
+          php-version: ${{ matrix.php-version }}
           coverage: none
       - name: PHP syntax
         run: find . -name "*.php" -not -path "./vendor/*" -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax
+        if: matrix.php-version == '8.2'
         run: node --check assets/admin.js && node --check assets/contacts.js
+      - name: Verify Pay Box integration contract
+        if: matrix.php-version == '8.2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq "'service' => 'ua-web-finder'" includes/pro.php
+          grep -Fq "'domain'  => \$domain" includes/pro.php
+          grep -Fq "function cmsf_license_blocks_action" includes/pro.php
+          if grep -R -nE 'cmsf_trial_started_at|cmsf_freemius_(checkout_url|secret_key|plan_id)' --include='*.php' .; then
+            echo "Legacy trial/Freemius activation code must not ship."
+            exit 1
+          fi
+          HEADER_VERSION="$(sed -n 's/^Version: //p' cms-web-finder.php | head -n 1)"
+          CODE_VERSION="$(sed -n "s/define('CMSF_VERSION', '\\([^']*\\)');/\\1/p" cms-web-finder.php)"
+          test -n "$HEADER_VERSION"
+          test "$HEADER_VERSION" = "$CODE_VERSION"
